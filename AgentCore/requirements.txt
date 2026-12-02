@@ -1,0 +1,23 @@
+# AWS SDK and AgentCore
+boto3
+bedrock-agentcore==1.27.0
+
+# LangChain and Amazon Bedrock
+langchain
+langchain-core
+langchain-aws==1.9.2
+
+# MCP
+mcp==1.30.0
+langchain-mcp-adapters==0.3.2
+
+# LangGraph
+langgraph==1.2.20
+langgraph-supervisor==0.0.31
+langgraph-checkpoint-aws==1.3.0
+
+# LangSmith tracing
+langsmith==0.14.17
+httpx
+python-dotenv
+dotenv
