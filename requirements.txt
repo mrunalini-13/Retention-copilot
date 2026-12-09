@@ -25,7 +25,7 @@ langchain-aws
 langchain-community
 
 # MCP SERVER + CLIENT
-mcp==2.3.0
+mcp<2
 langchain-mcp-adapters
 
 # CREWAI MULTI-AGENT
@@ -45,3 +45,4 @@ langsmith==0.14.17
 ragas==0.4.1
 openpyxl
 ruff
+pytest
