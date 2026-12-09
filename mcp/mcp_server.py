@@ -1,12 +1,16 @@
-import os
 import json
-import boto3
-import urllib.request
+import os
 import urllib.error
-from datetime import datetime
+import urllib.request
 import uuid
-# from mcp.server.mcpserver import MCPServer
+from datetime import UTC, datetime
+
+import boto3
+from boto3.dynamodb.conditions import Attr
+from botocore.exceptions import BotoCoreError, ClientError
 from mcp.server.fastmcp import FastMCP
+
+# from mcp.server.mcpserver import MCPServer
 
 mcp = FastMCP("Customer Retention Copilot Server")
 # mcp = MCPServer("Customer Retention Copilot Server")
@@ -112,8 +116,16 @@ def predict_churn(customer_id: str) -> str:
             "risk_category": risk_category
         }, indent=2)
         
-    except Exception as e:
-        return json.dumps({"error": f"Failed to reach Lambda prediction endpoint: {str(e)}"})
+    except (
+        urllib.error.HTTPError,
+        urllib.error.URLError,
+        TimeoutError,
+        json.JSONDecodeError,
+        ValueError,
+        TypeError,
+        KeyError,
+    ) as e:
+        return json.dumps({"error": f"Failed to reach Lambda prediction endpoint: {e!s}"})
 
 @mcp.tool()
 def search_policies(query: str) -> str:
@@ -157,8 +169,14 @@ def search_policies(query: str) -> str:
             "citations_count": len(citations)
         }, indent=2)
         
-    except Exception as e:
-        return json.dumps({"error": f"Failed to execute retrieve_and_generate: {str(e)}"})
+    except (
+        ClientError,
+        BotoCoreError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as e:
+        return json.dumps({"error": f"Failed to execute retrieve_and_generate: {e!s}"})
 
 
 @mcp.tool()
@@ -206,7 +224,7 @@ def create_case(customer_id: str, issue_description: str, risk_category: str) ->
                 ':desc': issue_description,
                 ':risk': risk_category,
                 ':status': case_status,
-                ':upd': datetime.utcnow().isoformat()
+                ':upd': datetime.now(UTC).isoformat()
             }
         )
         action = "updated"
@@ -228,7 +246,7 @@ def create_case(customer_id: str, issue_description: str, risk_category: str) ->
             "issue_description": issue_description,
             "risk_category": risk_category,
             "status": case_status,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": datetime.now(UTC).isoformat()
         }
         cases_table.put_item(Item=case_item)
         action = "created"

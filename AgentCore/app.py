@@ -1,15 +1,14 @@
 
 import asyncio
+import json
 import logging
 import os
 import sys
 import uuid
-import json
-import boto3
-
-from pathlib import Path
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+import boto3
 from dotenv import load_dotenv
 
 # --------------------------------------------------
@@ -56,24 +55,20 @@ if os.getenv("LANGSMITH_TRACING", "true").lower() == "true":
 
 import httpx
 import langsmith
-from langsmith import Langsmith
-
 from bedrock_agentcore import BedrockAgentCoreApp
-
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_core.tools import StructuredTool
-from langchain_aws import ChatBedrockConverse
-
 from langchain.agents import create_agent
-from langgraph_supervisor import create_supervisor
-
-from langgraph.types import interrupt, Command
+from langchain_aws import ChatBedrockConverse
+from langchain_core.tools import StructuredTool
+from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.types import Command, interrupt
 
 # DynamoDB checkpointer
 from langgraph_checkpoint_aws import DynamoDBSaver
+from langgraph_supervisor import create_supervisor
+from langsmith import Langsmith
+from mcp.client.stdio import stdio_client
+
+from mcp import ClientSession, StdioServerParameters
 
 # --------------------------------------------------
 # 3. INITIALIZE LANGSMITH CLIENT
@@ -283,7 +278,7 @@ def extract_text_response(content) -> str:
 def validate_payload(payload):
 
     if not isinstance(payload, dict):
-        raise ValueError(
+        raise TypeError(
             "Request payload must be a JSON object."
         )
 
@@ -410,108 +405,109 @@ async def build_graph():
 
     logger.info("Connecting to MCP server.")
 
-    async with stdio_client(server_params) as (read, write):
+    async with (
+            stdio_client(server_params) as (read, write),
+            ClientSession(read, write) as session,
+        ):
 
-        async with ClientSession(read, write) as session:
+        await session.initialize()
 
-            await session.initialize()
+        logger.info("MCP session initialized.")
 
-            logger.info("MCP session initialized.")
+        # Load MCP tools
+        mcp_tools = await load_mcp_tools(session)
 
-            # Load MCP tools
-            mcp_tools = await load_mcp_tools(session)
+        tools = {
+            tool.name: tool
+            for tool in mcp_tools
+        }
 
-            tools = {
-                tool.name: tool
-                for tool in mcp_tools
-            }
+        required_tools = {
+            "get_customer",
+            "predict_churn",
+            "search_policies",
+            "create_case"
+        }
 
-            required_tools = {
-                "get_customer",
-                "predict_churn",
-                "search_policies",
-                "create_case"
-            }
+        missing_tools = (
+            required_tools - set(tools.keys())
+        )
 
-            missing_tools = (
-                required_tools - set(tools.keys())
+        if missing_tools:
+            raise RuntimeError(
+                "MCP server is missing required tools: "
+                + ", ".join(sorted(missing_tools))
             )
 
-            if missing_tools:
-                raise RuntimeError(
-                    "MCP server is missing required tools: "
-                    + ", ".join(sorted(missing_tools))
-                )
+        logger.info(
+            "Loaded MCP tools: %s",
+            ", ".join(sorted(tools.keys()))
+        )
 
-            logger.info(
-                "Loaded MCP tools: %s",
-                ", ".join(sorted(tools.keys()))
-            )
+        # Protected create_case tool
+        protected_case_tool = protect_create_case(
+            tools["create_case"]
+        )
 
-            # Protected create_case tool
-            protected_case_tool = protect_create_case(
-                tools["create_case"]
-            )
+        # Risk Analyst
+        risk_agent = create_agent(
+            model=model,
+            tools=[
+                tools["get_customer"],
+                tools["predict_churn"]
+            ],
+            name="risk_analyst",
+            system_prompt=RISK_PROMPT
+        )
 
-            # Risk Analyst
-            risk_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["get_customer"],
-                    tools["predict_churn"]
-                ],
-                name="risk_analyst",
-                system_prompt=RISK_PROMPT
-            )
+        # Policy Expert
+        policy_agent = create_agent(
+            model=model,
+            tools=[
+                tools["search_policies"]
+            ],
+            name="policy_expert",
+            system_prompt=POLICY_PROMPT
+        )
 
-            # Policy Expert
-            policy_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["search_policies"]
-                ],
-                name="policy_expert",
-                system_prompt=POLICY_PROMPT
-            )
+        # Action Drafter
+        action_agent = create_agent(
+            model=model,
+            tools=[
+                protected_case_tool
+            ],
+            name="action_drafter",
+            system_prompt=ACTION_PROMPT
+        )
 
-            # Action Drafter
-            action_agent = create_agent(
-                model=model,
-                tools=[
-                    protected_case_tool
-                ],
-                name="action_drafter",
-                system_prompt=ACTION_PROMPT
-            )
+        # Supervisor workflow
+        workflow = create_supervisor(
+            agents=[
+                risk_agent,
+                policy_agent,
+                action_agent
+            ],
+            model=model,
+            prompt=SUPERVISOR_PROMPT,
+            output_mode="last_message"
+        )
 
-            # Supervisor workflow
-            workflow = create_supervisor(
-                agents=[
-                    risk_agent,
-                    policy_agent,
-                    action_agent
-                ],
-                model=model,
-                prompt=SUPERVISOR_PROMPT,
-                output_mode="last_message"
-            )
+        # DynamoDB checkpointer
+        checkpointer = DynamoDBSaver(
+            table_name=DYNAMODB_TABLE,
+            region_name=AWS_REGION
+        )
 
-            # DynamoDB checkpointer
-            checkpointer = DynamoDBSaver(
-                table_name=DYNAMODB_TABLE,
-                region_name=AWS_REGION
-            )
+        graph = workflow.compile(
+            checkpointer=checkpointer
+        )
 
-            graph = workflow.compile(
-                checkpointer=checkpointer
-            )
+        logger.info(
+            "LangGraph workflow compiled successfully."
+        )
 
-            logger.info(
-                "LangGraph workflow compiled successfully."
-            )
-
-            # Keep MCP session alive while graph is being used.
-            yield graph
+        # Keep MCP session alive while graph is being used.
+        yield graph
 
 
 # --------------------------------------------------
@@ -643,7 +639,7 @@ async def invoke(payload):
     # 12. LANGSMITH ERROR HANDLING
     # --------------------------------------------------
 
-    except langsmith.APIConnectionError as e:
+    except langsmith.APIConnectionError:
 
         logger.exception(
             "LangSmith server could not be reached."

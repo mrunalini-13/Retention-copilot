@@ -8,10 +8,11 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import boto3
+from botocore.exceptions import BotoCoreError
 from dotenv import load_dotenv
 
 # --------------------------------------------------
@@ -126,30 +127,30 @@ if os.getenv("LANGSMITH_TRACING", "true").lower() == "true" and not os.getenv("L
         secret_data = json.loads(secret_response["SecretString"])
         if secret_data.get("LANGSMITH_API_KEY"):
             os.environ["LANGSMITH_API_KEY"] = secret_data["LANGSMITH_API_KEY"]
-    except Exception:
+    except (BotoCoreError, ValueError, KeyError, TypeError, AttributeError) as e:
         logger.warning(
-            "Could not load LangSmith API key from Secrets Manager (%s).",
+            "Could not load LangSmith API key from Secrets Manager (%s): %s",
             secret_name,
+            e,
         )
 
 from bedrock_agentcore import BedrockAgentCoreApp
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_core.tools import StructuredTool
-from langchain_aws import ChatBedrockConverse
-
 from langchain.agents import create_agent
-from langgraph_supervisor import create_supervisor
-from langgraph.types import interrupt, Command
+from langchain_aws import ChatBedrockConverse
+from langchain_core.tools import StructuredTool
+from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.types import Command, interrupt
 
 # DynamoDB checkpointer
 from langgraph_checkpoint_aws import DynamoDBSaver
+from langgraph_supervisor import create_supervisor
+from mcp.client.streamable_http import streamablehttp_client
+
+from mcp import ClientSession
 
 try:
     from langchain_core.tracers.langchain import wait_for_all_tracers
-except Exception:
+except ImportError:
     wait_for_all_tracers = None
 
 
@@ -420,7 +421,7 @@ def create_memory_event(actor_id, session_id, payload_messages):
         memoryId=MEMORY_ID,
         actorId=actor_id,
         sessionId=session_id,
-        eventTimestamp=datetime.now(timezone.utc),
+        eventTimestamp=datetime.now(UTC),
         payload=payload,
     )
 
@@ -439,7 +440,7 @@ def build_memory_context(records):
 
 def validate_payload(payload):
     if not isinstance(payload, dict):
-        raise ValueError("Request payload must be a JSON object.")
+        raise TypeError("Request payload must be a JSON object.")
 
     action = payload.get("action", "invoke")
     if action not in {"invoke", "resume"}:
@@ -602,84 +603,83 @@ async def build_graph():
     async with streamablehttp_client(
         GATEWAY_URL,
         headers={"Authorization": f"Bearer {token}"},
-    ) as (read, write, _):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            logger.info("MCP session initialized.")
+    ) as (read, write, _), ClientSession(read, write) as session:
+        await session.initialize()
+        logger.info("MCP session initialized.")
 
-            mcp_tools = await load_mcp_tools(session)
+        mcp_tools = await load_mcp_tools(session)
 
-            tools = {}
-            for tool in mcp_tools:
-                clean_name = tool.name.split("___")[-1]
-                tools[clean_name] = tool.model_copy(
-                    update={"name": clean_name}
-                )
-
-            required_tools = {
-                "get_customer",
-                "predict_churn",
-                "search_policies",
-                "create_case",
-            }
-            missing_tools = required_tools - set(tools.keys())
-            if missing_tools:
-                raise RuntimeError(
-                    "Gateway is missing required tools: "
-                    + ", ".join(sorted(missing_tools))
-                )
-
-            logger.info(
-                "Loaded Gateway tools: %s",
-                ", ".join(sorted(tools.keys())),
+        tools = {}
+        for tool in mcp_tools:
+            clean_name = tool.name.split("___")[-1]
+            tools[clean_name] = tool.model_copy(
+                update={"name": clean_name}
             )
 
-            protected_case_tool = protect_create_case(
-                tools["create_case"]
+        required_tools = {
+            "get_customer",
+            "predict_churn",
+            "search_policies",
+            "create_case",
+        }
+        missing_tools = required_tools - set(tools.keys())
+        if missing_tools:
+            raise RuntimeError(
+                "Gateway is missing required tools: "
+                + ", ".join(sorted(missing_tools))
             )
 
-            risk_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["get_customer"],
-                    tools["predict_churn"],
-                ],
-                name="risk_analyst",
-                system_prompt=RISK_PROMPT,
-            )
+        logger.info(
+            "Loaded Gateway tools: %s",
+            ", ".join(sorted(tools.keys())),
+        )
 
-            policy_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["search_policies"],
-                ],
-                name="policy_expert",
-                system_prompt=POLICY_PROMPT,
-            )
+        protected_case_tool = protect_create_case(
+            tools["create_case"]
+        )
 
-            action_agent = create_agent(
-                model=model,
-                tools=[
-                    protected_case_tool,
-                ],
-                name="action_drafter",
-                system_prompt=ACTION_PROMPT,
-            )
+        risk_agent = create_agent(
+            model=model,
+            tools=[
+                tools["get_customer"],
+                tools["predict_churn"],
+            ],
+            name="risk_analyst",
+            system_prompt=RISK_PROMPT,
+        )
 
-            workflow = create_supervisor(
-                agents=[
-                    risk_agent,
-                    policy_agent,
-                    action_agent,
-                ],
-                model=model,
-                prompt=SUPERVISOR_PROMPT,
-                output_mode="last_message",
-            )
+        policy_agent = create_agent(
+            model=model,
+            tools=[
+                tools["search_policies"],
+            ],
+            name="policy_expert",
+            system_prompt=POLICY_PROMPT,
+        )
 
-            graph = workflow.compile(checkpointer=checkpointer)
-            logger.info("LangGraph workflow compiled successfully.")
-            yield graph
+        action_agent = create_agent(
+            model=model,
+            tools=[
+                protected_case_tool,
+            ],
+            name="action_drafter",
+            system_prompt=ACTION_PROMPT,
+        )
+
+        workflow = create_supervisor(
+            agents=[
+                risk_agent,
+                policy_agent,
+                action_agent,
+            ],
+            model=model,
+            prompt=SUPERVISOR_PROMPT,
+            output_mode="last_message",
+        )
+
+        graph = workflow.compile(checkpointer=checkpointer)
+        logger.info("LangGraph workflow compiled successfully.")
+        yield graph
 
 
 # --------------------------------------------------
@@ -876,9 +876,8 @@ async def invoke(payload):
         if wait_for_all_tracers is not None:
             try:
                 await asyncio.to_thread(wait_for_all_tracers)
-            except Exception:
-                logger.warning("Failed to flush LangSmith traces.")
-
+            except (RuntimeError, TimeoutError, OSError) as e:
+                logger.warning("Failed to flush LangSmith traces: %s", e)
 
 # --------------------------------------------------
 # 12. START AGENTCORE RUNTIME

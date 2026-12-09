@@ -12,20 +12,18 @@ load_dotenv()
 
 import httpx
 import langsmith
+from langchain.agents import create_agent
+from langchain_aws import ChatBedrockConverse
+from langchain_core.tools import StructuredTool
+from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.types import Command, interrupt
+from langgraph_supervisor import create_supervisor
 from langsmith import Langsmith
+from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import McpError
 
 from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_core.tools import StructuredTool
-from langchain_aws import ChatBedrockConverse
-
-from langchain.agents import create_agent
-from langgraph_supervisor import create_supervisor
-
-from langgraph.types import interrupt, Command
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 # --------------------------------------------------
 # 0. LANGSMITH CONFIGURATION & CLIENT SETUP
@@ -219,182 +217,190 @@ async def main():
 
     print("Connecting to MCP server...")
 
-    async with stdio_client(server_params) as (read, write):
+    async with (
+            stdio_client(server_params) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+        try:
+            await session.initialize()
+        except (McpError, OSError, TimeoutError, RuntimeError) as e:
+            print(f"MCP Session Initialization Error: {e}")
+            return
 
-        async with ClientSession(read, write) as session:
+        # Load all existing MCP tools.
+        mcp_tools = await load_mcp_tools(session)
 
-            try:
-                await session.initialize()
-            except Exception as e:
-                print(f"MCP Session Initialization Error: {e}")
-                return
+        print("MCP server connected.")
 
-            # Load all existing MCP tools.
-            mcp_tools = await load_mcp_tools(session)
+        # Create a dictionary for easy tool selection.
+        tools = {
+            tool.name: tool
+            for tool in mcp_tools
+        }
 
-            print("MCP server connected.")
+        # --------------------------------------------------
+        # 6. CREATE HUMAN-APPROVED CASE TOOL
+        # --------------------------------------------------
 
-            # Create a dictionary for easy tool selection.
-            tools = {
-                tool.name: tool
-                for tool in mcp_tools
+        protected_case_tool = protect_create_case(
+            tools["create_case"]
+        )
+
+        # --------------------------------------------------
+        # 7. CREATE THREE SPECIALIST AGENTS
+        # --------------------------------------------------
+
+        risk_agent = create_agent(
+            model=model,
+            tools=[
+                tools["get_customer"],
+                tools["predict_churn"]
+            ],
+            name="risk_analyst",
+            system_prompt=RISK_PROMPT
+        )
+
+        policy_agent = create_agent(
+            model=model,
+            tools=[
+                tools["search_policies"]
+            ],
+            name="policy_expert",
+            system_prompt=POLICY_PROMPT
+        )
+
+        action_agent = create_agent(
+            model=model,
+            tools=[
+                protected_case_tool
+            ],
+            name="action_drafter",
+            system_prompt=ACTION_PROMPT
+        )
+
+        print("Three specialist agents created.")
+
+        # --------------------------------------------------
+        # 8. CREATE SUPERVISOR WORKFLOW
+        # --------------------------------------------------
+
+        workflow = create_supervisor(
+            agents=[
+                risk_agent,
+                policy_agent,
+                action_agent
+            ],
+            model=model,
+            prompt=SUPERVISOR_PROMPT,
+            output_mode="last_message"
+        )
+
+        # --------------------------------------------------
+        # 9. SQLITE CHECKPOINTING
+        # --------------------------------------------------
+
+        async with AsyncSqliteSaver.from_conn_string(
+            "retention_checkpoints.sqlite"
+        ) as checkpointer:
+
+            app = workflow.compile(
+                checkpointer=checkpointer
+            )
+
+            print("\nTelecom Retention Copilot is ready (Tracing Enabled).")
+
+            thread_id = input(
+                "\nEnter existing Thread ID "
+                "or press Enter for a new conversation: "
+            ).strip()
+
+            if not thread_id:
+                thread_id = str(uuid.uuid4())
+
+            print(f"\nThread ID: {thread_id}")
+            print("Save this ID to continue this conversation later.")
+
+            config = {
+                "configurable": {
+                    "thread_id": thread_id
+                }
             }
 
             # --------------------------------------------------
-            # 6. CREATE HUMAN-APPROVED CASE TOOL
+            # 10. INTERACTIVE CONVERSATION & ERROR HANDLING
             # --------------------------------------------------
 
-            protected_case_tool = protect_create_case(
-                tools["create_case"]
-            )
+            while True:
 
-            # --------------------------------------------------
-            # 7. CREATE THREE SPECIALIST AGENTS
-            # --------------------------------------------------
+                user_input = input("\nYou: ").strip()
 
-            risk_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["get_customer"],
-                    tools["predict_churn"]
-                ],
-                name="risk_analyst",
-                system_prompt=RISK_PROMPT
-            )
+                if user_input.lower() in ["exit", "quit"]:
+                    print("Conversation ended.")
+                    break
 
-            policy_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["search_policies"]
-                ],
-                name="policy_expert",
-                system_prompt=POLICY_PROMPT
-            )
+                if not user_input:
+                    continue
 
-            action_agent = create_agent(
-                model=model,
-                tools=[
-                    protected_case_tool
-                ],
-                name="action_drafter",
-                system_prompt=ACTION_PROMPT
-            )
+                try:
+                    # Run the supervisor with automatic LangSmith tracing
+                    result = await app.ainvoke(
+                        {
+                            "messages": [
+                                ("user", user_input)
+                            ]
+                        },
+                        config=config
+                    )
 
-            print("Three specialist agents created.")
+                    # Handle human approval interrupt if triggered
+                    if result.get("__interrupt__"):
+                        for pending in result["__interrupt__"]:
+                            print("\nHUMAN APPROVAL REQUIRED")
+                            print(pending.value)
 
-            # --------------------------------------------------
-            # 8. CREATE SUPERVISOR WORKFLOW
-            # --------------------------------------------------
+                            decision = input(
+                                "\nApprove case creation? (yes/no): "
+                            )
 
-            workflow = create_supervisor(
-                agents=[
-                    risk_agent,
-                    policy_agent,
-                    action_agent
-                ],
-                model=model,
-                prompt=SUPERVISOR_PROMPT,
-                output_mode="last_message"
-            )
+                            approved = get_approval(decision)
 
-            # --------------------------------------------------
-            # 9. SQLITE CHECKPOINTING
-            # --------------------------------------------------
+                            result = await app.ainvoke(
+                                Command(
+                                    resume={
+                                        "approved": approved
+                                    }
+                                ),
+                                config=config
+                            )
 
-            async with AsyncSqliteSaver.from_conn_string(
-                "retention_checkpoints.sqlite"
-            ) as checkpointer:
+                    final_message = result["messages"][-1]
 
-                app = workflow.compile(
-                    checkpointer=checkpointer
-                )
+                    print("\nCopilot:")
+                    print(extract_text_response(final_message.content))
 
-                print("\nTelecom Retention Copilot is ready (Tracing Enabled).")
-
-                thread_id = input(
-                    "\nEnter existing Thread ID "
-                    "or press Enter for a new conversation: "
-                ).strip()
-
-                if not thread_id:
-                    thread_id = str(uuid.uuid4())
-
-                print(f"\nThread ID: {thread_id}")
-                print("Save this ID to continue this conversation later.")
-
-                config = {
-                    "configurable": {
-                        "thread_id": thread_id
-                    }
-                }
-
-                # --------------------------------------------------
-                # 10. INTERACTIVE CONVERSATION & ERROR HANDLING
-                # --------------------------------------------------
-
-                while True:
-
-                    user_input = input("\nYou: ").strip()
-
-                    if user_input.lower() in ["exit", "quit"]:
-                        print("Conversation ended.")
-                        break
-
-                    if not user_input:
-                        continue
-
-                    try:
-                        # Run the supervisor with automatic LangSmith tracing
-                        result = await app.ainvoke(
-                            {
-                                "messages": [
-                                    ("user", user_input)
-                                ]
-                            },
-                            config=config
-                        )
-
-                        # Handle human approval interrupt if triggered
-                        if result.get("__interrupt__"):
-                            for pending in result["__interrupt__"]:
-                                print("\nHUMAN APPROVAL REQUIRED")
-                                print(pending.value)
-
-                                decision = input(
-                                    "\nApprove case creation? (yes/no): "
-                                )
-
-                                approved = get_approval(decision)
-
-                                result = await app.ainvoke(
-                                    Command(
-                                        resume={
-                                            "approved": approved
-                                        }
-                                    ),
-                                    config=config
-                                )
-
-                        final_message = result["messages"][-1]
-
-                        print("\nCopilot:")
-                        print(extract_text_response(final_message.content))
-
-                    # Official LangSmith SDK Exception Hierarchy Handling
-                    except langsmith.APIConnectionError as e:
-                        print("\nThe server could not be reached.")
-                        print(e.__cause__)
-                    except langsmith.RateLimitError:
-                        print("\nA 429 status code was received; we should back off a bit.")
-                    except langsmith.APITimeoutError:
-                        print("\nThe request timed out.")
-                    except langsmith.APIStatusError as e:
-                        print(f"\nAnother non-200-range status code was received: {e.status_code}")
-                        print(e.response)
-                    except langsmith.APIError as e:
-                        print(f"\nA general LangSmith API error occurred: {e}")
-                    except Exception as e:
-                        print(f"\nExecution Error: {e}")
+                # Official LangSmith SDK Exception Hierarchy Handling
+                except langsmith.APIConnectionError as e:
+                    print("\nThe server could not be reached.")
+                    print(e.__cause__)
+                except langsmith.RateLimitError:
+                    print("\nA 429 status code was received; we should back off a bit.")
+                except langsmith.APITimeoutError:
+                    print("\nThe request timed out.")
+                except langsmith.APIStatusError as e:
+                    print(f"\nAnother non-200-range status code was received: {e.status_code}")
+                    print(e.response)
+                except langsmith.APIError as e:
+                    print(f"\nA general LangSmith API error occurred: {e}")
+                except (
+                    httpx.HTTPError,
+                    OSError,
+                    TimeoutError,
+                    RuntimeError,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                ) as e:
+                    print(f"\nExecution Error: {e}")
 
 
 if __name__ == "__main__":

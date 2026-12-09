@@ -4,8 +4,8 @@ from pathlib import Path
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from utils import preprocess_raw_data, scale_features
 from mangum import Mangum
+from utils import preprocess_raw_data, scale_features
 
 PROJECT_DIR = Path(__file__).resolve().parent
 ARTIFACTS_DIR = PROJECT_DIR / "models" / "artifacts"

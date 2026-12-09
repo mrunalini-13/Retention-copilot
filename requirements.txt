@@ -11,6 +11,7 @@ mangum==0.22.0
 
 # AWS SDK
 boto3
+botocore
 bedrock-agentcore
 
 # RAG + VECTOR DATABASE
@@ -43,3 +44,4 @@ langsmith==0.14.17
 # RAG EVALUATION
 ragas==0.4.1
 openpyxl
+ruff

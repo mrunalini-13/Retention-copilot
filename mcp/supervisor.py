@@ -2,22 +2,18 @@
 import asyncio
 import sys
 import uuid
-
 from pathlib import Path
 
-from mcp import ClientSession, StdioServerParameters
+from langchain.agents import create_agent
+from langchain_aws import ChatBedrockConverse
+from langchain_core.tools import StructuredTool
+from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.types import Command, interrupt
+from langgraph_supervisor import create_supervisor
 from mcp.client.stdio import stdio_client
 
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_core.tools import StructuredTool
-from langchain_aws import ChatBedrockConverse
-
-from langchain.agents import create_agent
-from langgraph_supervisor import create_supervisor
-
-from langgraph.types import interrupt, Command
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
-
+from mcp import ClientSession, StdioServerParameters
 
 # --------------------------------------------------
 # 1. MODEL
@@ -180,180 +176,180 @@ async def main():
 
     print("Connecting to MCP server...")
 
-    async with stdio_client(server_params) as (read, write):
+    async with (
+            stdio_client(server_params) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+        await session.initialize()
 
-        async with ClientSession(read, write) as session:
+        # Load all existing MCP tools.
+        mcp_tools = await load_mcp_tools(session)
 
-            await session.initialize()
+        print("MCP server connected.")
 
-            # Load all existing MCP tools.
-            mcp_tools = await load_mcp_tools(session)
+        # Create a dictionary for easy tool selection.
+        tools = {
+            tool.name: tool
+            for tool in mcp_tools
+        }
 
-            print("MCP server connected.")
+        # --------------------------------------------------
+        # 6. CREATE HUMAN-APPROVED CASE TOOL
+        # --------------------------------------------------
 
-            # Create a dictionary for easy tool selection.
-            tools = {
-                tool.name: tool
-                for tool in mcp_tools
+        protected_case_tool = protect_create_case(
+            tools["create_case"]
+        )
+
+        # --------------------------------------------------
+        # 7. CREATE THREE SPECIALIST AGENTS
+        # --------------------------------------------------
+
+        risk_agent = create_agent(
+            model=model,
+            tools=[
+                tools["get_customer"],
+                tools["predict_churn"]
+            ],
+            name="risk_analyst",
+            system_prompt=RISK_PROMPT
+        )
+
+        policy_agent = create_agent(
+            model=model,
+            tools=[
+                tools["search_policies"]
+            ],
+            name="policy_expert",
+            system_prompt=POLICY_PROMPT
+        )
+
+        action_agent = create_agent(
+            model=model,
+            tools=[
+                protected_case_tool
+            ],
+            name="action_drafter",
+            system_prompt=ACTION_PROMPT
+        )
+
+        print("Three specialist agents created.")
+
+        # --------------------------------------------------
+        # 8. CREATE SUPERVISOR WORKFLOW
+        # --------------------------------------------------
+
+        workflow = create_supervisor(
+            agents=[
+                risk_agent,
+                policy_agent,
+                action_agent
+            ],
+            model=model,
+            prompt=SUPERVISOR_PROMPT,
+            output_mode="last_message"
+        )
+
+        # --------------------------------------------------
+        # 9. SQLITE CHECKPOINTING
+        # --------------------------------------------------
+
+        async with AsyncSqliteSaver.from_conn_string(
+            "retention_checkpoints.sqlite"
+        ) as checkpointer:
+
+            app = workflow.compile(
+                checkpointer=checkpointer
+            )
+
+            print("\nTelecom Retention Copilot is ready.")
+
+            # Reuse an existing thread ID to continue
+            # a previous conversation.
+            thread_id = input(
+                "\nEnter existing Thread ID "
+                "or press Enter for a new conversation: "
+            ).strip()
+
+            if not thread_id:
+                thread_id = str(uuid.uuid4())
+
+            print(f"\nThread ID: {thread_id}")
+            print("Save this ID to continue this conversation later.")
+
+            config = {
+                "configurable": {
+                    "thread_id": thread_id
+                }
             }
 
             # --------------------------------------------------
-            # 6. CREATE HUMAN-APPROVED CASE TOOL
+            # 10. INTERACTIVE CONVERSATION
             # --------------------------------------------------
 
-            protected_case_tool = protect_create_case(
-                tools["create_case"]
-            )
+            while True:
 
-            # --------------------------------------------------
-            # 7. CREATE THREE SPECIALIST AGENTS
-            # --------------------------------------------------
+                user_input = input("\nYou: ").strip()
 
-            risk_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["get_customer"],
-                    tools["predict_churn"]
-                ],
-                name="risk_analyst",
-                system_prompt=RISK_PROMPT
-            )
+                if user_input.lower() in ["exit", "quit"]:
+                    print("Conversation ended.")
+                    break
 
-            policy_agent = create_agent(
-                model=model,
-                tools=[
-                    tools["search_policies"]
-                ],
-                name="policy_expert",
-                system_prompt=POLICY_PROMPT
-            )
+                if not user_input:
+                    continue
 
-            action_agent = create_agent(
-                model=model,
-                tools=[
-                    protected_case_tool
-                ],
-                name="action_drafter",
-                system_prompt=ACTION_PROMPT
-            )
+                try:
 
-            print("Three specialist agents created.")
+                    # Run the supervisor.
+                    result = await app.ainvoke(
+                        {
+                            "messages": [
+                                ("user", user_input)
+                            ]
+                        },
+                        config=config
+                    )
 
-            # --------------------------------------------------
-            # 8. CREATE SUPERVISOR WORKFLOW
-            # --------------------------------------------------
+                    # --------------------------------------------------
+                    # 11. HANDLE HUMAN APPROVAL INTERRUPT
+                    # --------------------------------------------------
 
-            workflow = create_supervisor(
-                agents=[
-                    risk_agent,
-                    policy_agent,
-                    action_agent
-                ],
-                model=model,
-                prompt=SUPERVISOR_PROMPT,
-                output_mode="last_message"
-            )
+                    if result.get("__interrupt__"):
 
-            # --------------------------------------------------
-            # 9. SQLITE CHECKPOINTING
-            # --------------------------------------------------
+                        for pending in result["__interrupt__"]:
 
-            async with AsyncSqliteSaver.from_conn_string(
-                "retention_checkpoints.sqlite"
-            ) as checkpointer:
+                            print("\nHUMAN APPROVAL REQUIRED")
 
-                app = workflow.compile(
-                    checkpointer=checkpointer
-                )
+                            print(pending.value)
 
-                print("\nTelecom Retention Copilot is ready.")
+                            decision = input(
+                                "\nApprove case creation? (yes/no): "
+                            ).strip().lower()
 
-                # Reuse an existing thread ID to continue
-                # a previous conversation.
-                thread_id = input(
-                    "\nEnter existing Thread ID "
-                    "or press Enter for a new conversation: "
-                ).strip()
+                            approved = decision in ["yes", "y"]
 
-                if not thread_id:
-                    thread_id = str(uuid.uuid4())
+                            # Resume the SAME workflow and thread.
+                            result = await app.ainvoke(
+                                Command(
+                                    resume={
+                                        "approved": approved
+                                    }
+                                ),
+                                config=config
+                            )
 
-                print(f"\nThread ID: {thread_id}")
-                print("Save this ID to continue this conversation later.")
+                    # --------------------------------------------------
+                    # 12. DISPLAY FINAL RESPONSE
+                    # --------------------------------------------------
 
-                config = {
-                    "configurable": {
-                        "thread_id": thread_id
-                    }
-                }
+                    final_message = result["messages"][-1]
 
-                # --------------------------------------------------
-                # 10. INTERACTIVE CONVERSATION
-                # --------------------------------------------------
+                    print("\nCopilot:")
+                    print(final_message.content)
 
-                while True:
+                except (RuntimeError, ValueError, TypeError, KeyError) as e:
 
-                    user_input = input("\nYou: ").strip()
-
-                    if user_input.lower() in ["exit", "quit"]:
-                        print("Conversation ended.")
-                        break
-
-                    if not user_input:
-                        continue
-
-                    try:
-
-                        # Run the supervisor.
-                        result = await app.ainvoke(
-                            {
-                                "messages": [
-                                    ("user", user_input)
-                                ]
-                            },
-                            config=config
-                        )
-
-                        # --------------------------------------------------
-                        # 11. HANDLE HUMAN APPROVAL INTERRUPT
-                        # --------------------------------------------------
-
-                        if result.get("__interrupt__"):
-
-                            for pending in result["__interrupt__"]:
-
-                                print("\nHUMAN APPROVAL REQUIRED")
-
-                                print(pending.value)
-
-                                decision = input(
-                                    "\nApprove case creation? (yes/no): "
-                                ).strip().lower()
-
-                                approved = decision in ["yes", "y"]
-
-                                # Resume the SAME workflow and thread.
-                                result = await app.ainvoke(
-                                    Command(
-                                        resume={
-                                            "approved": approved
-                                        }
-                                    ),
-                                    config=config
-                                )
-
-                        # --------------------------------------------------
-                        # 12. DISPLAY FINAL RESPONSE
-                        # --------------------------------------------------
-
-                        final_message = result["messages"][-1]
-
-                        print("\nCopilot:")
-                        print(final_message.content)
-
-                    except Exception as e:
-
-                        print(f"\nError: {e}")
+                    print(f"\nError: {e}")
 
 
 if __name__ == "__main__":
