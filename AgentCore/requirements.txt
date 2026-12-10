@@ -1,6 +1,7 @@
 # AWS SDK and AgentCore
 boto3
 bedrock-agentcore==1.27.0
+aws-opentelemetry-distro~=0.21.0
 
 # LangChain and Amazon Bedrock
 langchain
