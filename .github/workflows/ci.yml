@@ -42,3 +42,12 @@ jobs:
 
       - name: Run tests
         run: pytest tests -v
+  deploy:
+    needs: test
+    if: github.event_name == 'push'
+
+    permissions:
+      contents: read
+      id-token: write
+
+    uses: ./.github/workflows/deploy.yml
