@@ -1,0 +1,7 @@
+boto3
+sagemaker
+sagemaker-experiments==0.1.45
+pandas
+numpy
+scikit-learn
+xgboost==1.7.1
