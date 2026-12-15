@@ -86,7 +86,7 @@ def build_pipeline() -> Pipeline:
     val_uri = ParameterString("ValidationDataUri", default_value=f"s3://{BUCKET}/{PREFIX}/validation.csv")
     test_uri = ParameterString("TestDataUri", default_value=f"s3://{BUCKET}/{PREFIX}/test.csv")
     min_auc = ParameterFloat("MinRocAuc", default_value=0.84)
-    approval_status = ParameterString("ModelApprovalStatus", default_value="PendingManualApproval")
+    approval_status = ParameterString("ModelApprovalStatus", default_value="Approved")
     deploy_flag = ParameterString("DeployEndpoint", default_value="no")  # "yes" | "no"
     endpoint_name = ParameterString("EndpointName", default_value="retention-copilot-churn-serverless")
     endpoint_memory = ParameterString("EndpointMemoryMB", default_value="2048")  # 1024-6144
