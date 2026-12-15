@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: .
+        working-directory: sagemaker_pipeline
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,12 +39,12 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt ruff pytest
+          pip install -r requirements.txt ruff
 
-      - name: Lint and test
+      - name: Lint code
         run: |
           ruff check .
-      
+
       - name: Print OIDC claims
         run: |
           TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
