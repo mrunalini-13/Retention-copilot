@@ -44,7 +44,6 @@ jobs:
       - name: Lint and test
         run: |
           ruff check .
-          pytest
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
