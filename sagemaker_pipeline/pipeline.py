@@ -2,10 +2,9 @@
 Retention Copilot - XGBoost retraining pipeline (SageMaker Python SDK v3)
 
 Requires:  pip install "sagemaker>=3.0.0,<4"
-Files in the same folder: pipeline.py, evaluate.py, deploy.py
+Files in the same folder: pipeline.py, evaluate.py
 
-  TrainXGBoost -> EvaluateXGBoost -> CheckAUC -+-> RegisterXGBoost
-                                               +-> ShouldDeploy -> DeployServerlessEndpoint
+  TrainXGBoost -> EvaluateXGBoost -> CheckAUC -> RegisterXGBoost
 
 `python pipeline.py` validates the definition and upserts it. It does NOT start a run.
 """
@@ -22,10 +21,7 @@ from sagemaker.core.shapes import (
     ProcessingS3Input,
     ProcessingS3Output,
 )
-from sagemaker.core.workflow.conditions import (
-    ConditionEquals,
-    ConditionGreaterThanOrEqualTo,
-)
+from sagemaker.core.workflow.conditions import ConditionGreaterThanOrEqualTo
 from sagemaker.core.workflow.functions import JsonGet
 from sagemaker.core.workflow.parameters import ParameterFloat, ParameterString
 from sagemaker.core.workflow.pipeline_context import PipelineSession
@@ -51,25 +47,20 @@ INSTANCE_TYPE = "ml.m5.large"
 
 BASE_DIR = Path(__file__).resolve().parent
 EVAL_SCRIPT_LOCAL = BASE_DIR / "evaluate.py"
-DEPLOY_SCRIPT_LOCAL = BASE_DIR / "deploy.py"
 
 
-def _upload_scripts_to_s3(boto_session: boto3.Session) -> tuple[str, str]:
+def _upload_eval_script_to_s3(boto_session: boto3.Session) -> str:
     s3_client = boto_session.client("s3")
     eval_key = f"{PREFIX}/scripts/evaluate.py"
-    deploy_key = f"{PREFIX}/scripts/deploy.py"
-
     s3_client.upload_file(str(EVAL_SCRIPT_LOCAL), BUCKET, eval_key)
-    s3_client.upload_file(str(DEPLOY_SCRIPT_LOCAL), BUCKET, deploy_key)
-
-    return f"s3://{BUCKET}/{eval_key}", f"s3://{BUCKET}/{deploy_key}"
+    return f"s3://{BUCKET}/{eval_key}"
 
 
 def build_pipeline() -> Pipeline:
     boto_session = boto3.Session(region_name=REGION)
     pipeline_session = PipelineSession(boto_session=boto_session, default_bucket=BUCKET)
 
-    eval_script_s3, deploy_script_s3 = _upload_scripts_to_s3(boto_session)
+    eval_script_s3 = _upload_eval_script_to_s3(boto_session)
 
     xgb_image = image_uris.retrieve(
         framework="xgboost",
@@ -87,10 +78,6 @@ def build_pipeline() -> Pipeline:
     test_uri = ParameterString("TestDataUri", default_value=f"s3://{BUCKET}/{PREFIX}/test.csv")
     min_auc = ParameterFloat("MinRocAuc", default_value=0.84)
     approval_status = ParameterString("ModelApprovalStatus", default_value="Approved")
-    deploy_flag = ParameterString("DeployEndpoint", default_value="no")  # "yes" | "no"
-    endpoint_name = ParameterString("EndpointName", default_value="retention-copilot-churn-serverless")
-    endpoint_memory = ParameterString("EndpointMemoryMB", default_value="2048")  # 1024-6144
-    endpoint_concurrency = ParameterString("EndpointMaxConcurrency", default_value="5")
 
     # -----------------------------------------------------------------------
     # 1. Train (ModelTrainer replaces Estimator in v3)
@@ -229,54 +216,7 @@ def build_pipeline() -> Pipeline:
     )
 
     # -----------------------------------------------------------------------
-    # 4. Deploy serverless endpoint (boto3 script in a ProcessingStep)
-    # -----------------------------------------------------------------------
-    deploy_processor = Processor(
-        image_uri=xgb_image,
-        entrypoint=["python3"],
-        instance_type="ml.t3.medium",
-        instance_count=1,
-        sagemaker_session=pipeline_session,
-        role=ROLE,
-    )
-
-    step_deploy = ProcessingStep(
-        name="DeployServerlessEndpoint",
-        step_args=deploy_processor.run(
-            inputs=[
-                ProcessingInput(
-                    input_name="deploy_script",
-                    s3_input=ProcessingS3Input(
-                        s3_uri=deploy_script_s3,
-                        local_path="/opt/ml/processing/code",
-                        s3_data_type="S3Prefix",
-                        s3_input_mode="File",
-                    ),
-                ),
-            ],
-            arguments=[
-                "/opt/ml/processing/code/deploy.py",
-                "--region", REGION,
-                "--role-arn", ROLE,
-                "--image-uri", xgb_image,
-                "--model-data-url", model_artifacts_uri,
-                "--endpoint-name", endpoint_name,
-                "--memory-mb", endpoint_memory,
-                "--max-concurrency", endpoint_concurrency,
-            ],
-        ),
-        depends_on=[step_register],
-    )
-
-    step_deploy_gate = ConditionStep(
-        name="ShouldDeploy",
-        conditions=[ConditionEquals(left=deploy_flag, right="yes")],
-        if_steps=[step_deploy],
-        else_steps=[],
-    )
-
-    # -----------------------------------------------------------------------
-    # 5. Quality gate
+    # 4. Quality gate
     # -----------------------------------------------------------------------
     step_gate = ConditionStep(
         name="CheckAUC",
@@ -290,7 +230,7 @@ def build_pipeline() -> Pipeline:
                 right=min_auc,
             )
         ],
-        if_steps=[step_register, step_deploy_gate],
+        if_steps=[step_register],
         else_steps=[],
     )
 
@@ -302,10 +242,6 @@ def build_pipeline() -> Pipeline:
             test_uri,
             min_auc,
             approval_status,
-            deploy_flag,
-            endpoint_name,
-            endpoint_memory,
-            endpoint_concurrency,
         ],
         steps=[step_train, step_eval, step_gate],
         sagemaker_session=pipeline_session,
