@@ -1,5 +1,6 @@
 import argparse
 import os
+
 import boto3
 
 REGION = "eu-north-1"
