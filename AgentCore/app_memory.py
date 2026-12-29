@@ -46,7 +46,7 @@ BEDROCK_GUARDRAIL_ID = os.getenv(
     "izbzghgl5zsy",
 )
 BEDROCK_GUARDRAIL_VERSION = str(
-    os.getenv("BEDROCK_GUARDRAIL_VERSION", "4")
+    os.getenv("BEDROCK_GUARDRAIL_VERSION", "6")
 )
 REQUEST_TIMEOUT_SECONDS = int(
     os.getenv("REQUEST_TIMEOUT_SECONDS", "840")
@@ -136,6 +136,10 @@ if os.getenv("LANGSMITH_TRACING", "true").lower() == "true" and not os.getenv("L
 
 from bedrock_agentcore import BedrockAgentCoreApp
 from langchain.agents import create_agent
+from langchain.agents.middleware import (
+    ModelCallLimitMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langchain_aws import ChatBedrockConverse
 from langchain_core.tools import StructuredTool
 from langchain_mcp_adapters.tools import load_mcp_tools
@@ -646,6 +650,24 @@ async def build_graph():
             ],
             name="risk_analyst",
             system_prompt=RISK_PROMPT,
+            middleware=[
+                ModelCallLimitMiddleware(
+                    run_limit=5,
+                    exit_behavior="end"
+                ),
+
+                ToolCallLimitMiddleware(
+                    tool_name="get_customer",
+                    run_limit=1,
+                    exit_behavior="continue"
+                ),
+
+                ToolCallLimitMiddleware(
+                    tool_name="predict_churn",
+                    run_limit=1,
+                    exit_behavior="continue"
+                ),
+            ],
         )
 
         policy_agent = create_agent(
@@ -721,7 +743,7 @@ async def invoke(payload):
     try:
         action = validate_payload(payload)
         thread_id = payload.get("thread_id") or str(uuid.uuid4())
-        config = {"configurable": {"thread_id": thread_id}}
+        config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
 
         logger.info(
             "Request received. Action: %s | Thread ID: %s",
