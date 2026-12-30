@@ -26,61 +26,98 @@ load_dotenv()
 # 2. LOGGING & CONFIGURATION
 # --------------------------------------------------
 
+CONFIG_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "config.json")
+)
+
+with open(CONFIG_PATH, "r") as f:
+    CONFIG = json.load(f)
+
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("retention-copilot")
 
-AWS_REGION = os.getenv("AWS_REGION", "eu-north-1")
+AWS_REGION = os.getenv("AWS_REGION", CONFIG["AWS_REGION"])
+
 DYNAMODB_TABLE = os.getenv(
     "DYNAMODB_CHECKPOINT_TABLE",
-    "retention-copilot-checkpoints",
-)
-MODEL_ID = os.getenv(
-    "BEDROCK_MODEL_ID",
-    "eu.amazon.nova-pro-v1:0",
-)
-BEDROCK_GUARDRAIL_ID = os.getenv(
-    "BEDROCK_GUARDRAIL_ID",
-    "izbzghgl5zsy",
-)
-BEDROCK_GUARDRAIL_VERSION = str(
-    os.getenv("BEDROCK_GUARDRAIL_VERSION", "6")
-)
-REQUEST_TIMEOUT_SECONDS = int(
-    os.getenv("REQUEST_TIMEOUT_SECONDS", "840")
-)
-MAX_INPUT_LENGTH = int(
-    os.getenv("MAX_INPUT_LENGTH", "8000")
+    CONFIG["DYNAMODB_CHECKPOINT_TABLE"],
 )
 
-# --- AgentCore Memory ---
+MODEL_ID = os.getenv(
+    "BEDROCK_MODEL_ID",
+    CONFIG["MODEL_ID"],
+)
+
+BEDROCK_GUARDRAIL_ID = os.getenv(
+    "BEDROCK_GUARDRAIL_ID",
+    CONFIG["BEDROCK_GUARDRAIL_ID"],
+)
+
+BEDROCK_GUARDRAIL_VERSION = str(os.getenv(
+    "BEDROCK_GUARDRAIL_VERSION",
+    CONFIG["BEDROCK_GUARDRAIL_VERSION"],
+))
+
+REQUEST_TIMEOUT_SECONDS = int(os.getenv(
+    "REQUEST_TIMEOUT_SECONDS",
+    CONFIG["REQUEST_TIMEOUT_SECONDS"],
+))
+
+MAX_INPUT_LENGTH = int(os.getenv(
+    "MAX_INPUT_LENGTH",
+    CONFIG["MAX_INPUT_LENGTH"],
+))
+
 MEMORY_ID = os.getenv(
     "AGENTCORE_MEMORY_ID",
-    "retention_copilot_memory-Z32yG7EWvw",
+    CONFIG["AGENTCORE_MEMORY_ID"],
 )
+
 PREFERENCE_STRATEGY_ID = os.getenv(
     "AGENTCORE_PREFERENCE_STRATEGY_ID",
-    "customer_preferences-6IGhPrAsde",
+    CONFIG["AGENTCORE_PREFERENCE_STRATEGY_ID"],
 )
+
 SUMMARY_STRATEGY_ID = os.getenv(
     "AGENTCORE_SUMMARY_STRATEGY_ID",
-    "session_summarizer-ieK5arCUDv",
+    CONFIG["AGENTCORE_SUMMARY_STRATEGY_ID"],
 )
-MEMORY_TOP_K = int(os.getenv("AGENTCORE_MEMORY_TOP_K", "5"))
+
+MEMORY_TOP_K = int(os.getenv(
+    "AGENTCORE_MEMORY_TOP_K",
+    CONFIG["AGENTCORE_MEMORY_TOP_K"],
+))
 
 # IBM Telco dataset customer IDs have the form 0000-AAAAA.
 CUSTOMER_ID_PATTERN = re.compile(r"\b[0-9]{4}-[A-Z]{5}\b", re.IGNORECASE)
 
 # --- AgentCore Gateway + Cognito (inbound auth) ---
-GATEWAY_URL = os.getenv("GATEWAY_URL")
-COGNITO_TOKEN_URL = os.getenv("COGNITO_TOKEN_URL", "")
-COGNITO_CLIENT_ID = os.getenv("COGNITO_CLIENT_ID", "")
-COGNITO_SCOPE = os.getenv("COGNITO_SCOPE", "")
+GATEWAY_URL = os.getenv(
+    "GATEWAY_URL",
+    CONFIG["GATEWAY_URL"],
+)
+
+COGNITO_TOKEN_URL = os.getenv(
+    "COGNITO_TOKEN_URL",
+    CONFIG["COGNITO_TOKEN_URL"],
+)
+
+COGNITO_CLIENT_ID = os.getenv(
+    "COGNITO_CLIENT_ID",
+    CONFIG["COGNITO_CLIENT_ID"],
+)
+
+COGNITO_SCOPE = os.getenv(
+    "COGNITO_SCOPE",
+    CONFIG["COGNITO_SCOPE"],
+)
+
 COGNITO_SECRET_NAME = os.getenv(
     "COGNITO_SECRET_NAME",
-    "cognito-idp!7io6qti43fkghe0lfcc0mquo4",
+    CONFIG["COGNITO_SECRET_NAME"],
 )
 
 _secrets_client = None
@@ -110,15 +147,16 @@ memory_client = boto3.client(
 # Must run BEFORE the LangChain/LangGraph imports below.
 
 os.environ.setdefault("LANGSMITH_TRACING", "true")
+
 os.environ.setdefault(
     "LANGSMITH_PROJECT",
-    "telecom-retention-copilot",
+    os.getenv("LANGSMITH_PROJECT", CONFIG["LANGSMITH_PROJECT"]),
 )
 
 if os.getenv("LANGSMITH_TRACING", "true").lower() == "true" and not os.getenv("LANGSMITH_API_KEY"):
     secret_name = os.getenv(
         "LANGSMITH_SECRET_NAME",
-        "langgraph-agentcore/langsmith-api-key",
+        CONFIG["LANGSMITH_SECRET_NAME"],
     )
     try:
         secret_response = _get_secrets_client().get_secret_value(

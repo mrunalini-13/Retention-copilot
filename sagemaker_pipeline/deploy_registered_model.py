@@ -1,14 +1,45 @@
 import argparse
+import json
 import os
 import time
+from pathlib import Path
 
 import boto3
 from botocore.exceptions import ClientError
 
-REGION = "eu-north-1"
-MODEL_PACKAGE_GROUP = "retention-copilot-churn"
-ROLE_ARN = "arn:aws:iam::445380328453:role/service-role/AmazonSageMakerAdminIAMExecutionRole_2"
-ENDPOINT_NAME = "retention-copilot-churn-serverless"
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR.parent / "config.json"
+
+with open(CONFIG_PATH, "r") as f:
+    CONFIG = json.load(f)
+
+REGION = os.getenv("AWS_REGION", CONFIG["AWS_REGION"])
+
+MODEL_PACKAGE_GROUP = os.getenv(
+    "SAGEMAKER_MODEL_GROUP",
+    CONFIG["SAGEMAKER_MODEL_GROUP"],
+)
+
+ROLE_ARN = os.getenv(
+    "SAGEMAKER_EXECUTION_ROLE",
+    CONFIG["SAGEMAKER_EXECUTION_ROLE"],
+)
+
+ENDPOINT_NAME = os.getenv(
+    "SAGEMAKER_ENDPOINT_NAME",
+    CONFIG["SAGEMAKER_ENDPOINT_NAME"],
+)
+
+MEMORY_MB = int(
+    os.getenv("SAGEMAKER_MEMORY_MB", CONFIG["SAGEMAKER_MEMORY_MB"])
+)
+
+MAX_CONCURRENCY = int(
+    os.getenv(
+        "SAGEMAKER_MAX_CONCURRENCY",
+        CONFIG["SAGEMAKER_MAX_CONCURRENCY"],
+    )
+)
 
 
 def get_approved_package(sm_client, group_name: str, model_package_arn: str | None) -> dict:
@@ -94,11 +125,11 @@ def main() -> None:
     )
     parser.add_argument("--endpoint-name", default=os.environ.get("ENDPOINT_NAME", ENDPOINT_NAME))
     parser.add_argument("--instance-type", default=os.environ.get("INSTANCE_TYPE") or None)
-    parser.add_argument("--memory-mb", type=int, default=int(os.environ.get("MEMORY_MB", "2048")))
+    parser.add_argument("--memory-mb", type=int, default=int(os.environ.get("MEMORY_MB", MEMORY_MB)))
     parser.add_argument(
         "--max-concurrency",
         type=int,
-        default=int(os.environ.get("MAX_CONCURRENCY", "5")),
+        default=int(os.environ.get("MAX_CONCURRENCY", MAX_CONCURRENCY)),
     )
     parser.add_argument(
         "--serverless",

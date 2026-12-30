@@ -40,7 +40,7 @@ jobs:
       - name: Build and push ARM64 image
         uses: docker/build-push-action@v6
         with:
-          context: AgentCore
+          context: .
           file: AgentCore/dockerfile
           platforms: linux/arm64
           push: true

@@ -1,16 +1,27 @@
 import argparse
+import json
 import os
+from pathlib import Path
 
 import boto3
 
-REGION = "eu-north-1"
-PIPELINE_NAME = "retention-copilot-churn-retraining-v3"
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR.parent / "config.json"
+
+with open(CONFIG_PATH, "r") as f:
+    CONFIG = json.load(f)
+
+REGION = os.getenv("AWS_REGION", CONFIG["AWS_REGION"])
+PIPELINE_NAME = os.getenv(
+    "SAGEMAKER_PIPELINE_NAME",
+    CONFIG["SAGEMAKER_PIPELINE_NAME"],
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start SageMaker pipeline execution")
-    parser.add_argument("--region", default=os.environ.get("AWS_REGION", REGION))
-    parser.add_argument("--pipeline-name", default=os.environ.get("PIPELINE_NAME", PIPELINE_NAME))
+    parser.add_argument("--region", default=REGION)
+    parser.add_argument("--pipeline-name", default=PIPELINE_NAME)
     args = parser.parse_args()
 
     sm = boto3.client("sagemaker", region_name=args.region)

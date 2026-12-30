@@ -9,6 +9,7 @@ Files in the same folder: pipeline.py, evaluate.py
 `python pipeline.py` validates the definition and upserts it. It does NOT start a run.
 """
 import json
+import os
 from pathlib import Path
 
 import boto3
@@ -37,15 +38,71 @@ from sagemaker.train.configs import Compute, InputData, OutputDataConfig
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-REGION = "eu-north-1"
-BUCKET = "churn-retention-dataset"
-PREFIX = "sagemaker-data"
-ROLE = "arn:aws:iam::445380328453:role/service-role/AmazonSageMakerAdminIAMExecutionRole_2"
-MODEL_GROUP = "retention-copilot-churn"
-PIPELINE_NAME = "retention-copilot-churn-retraining-v3"
-INSTANCE_TYPE = "ml.m5.large"
 
 BASE_DIR = Path(__file__).resolve().parent
+
+CONFIG_PATH = BASE_DIR.parent / "config.json"
+
+with open(CONFIG_PATH, "r") as f:
+    CONFIG = json.load(f)
+
+REGION = os.getenv(
+    "AWS_REGION",
+    CONFIG["AWS_REGION"],
+)
+
+BUCKET = os.getenv(
+    "SAGEMAKER_BUCKET",
+    CONFIG["SAGEMAKER_BUCKET"],
+)
+
+PREFIX = os.getenv(
+    "SAGEMAKER_DATA_PREFIX",
+    CONFIG["SAGEMAKER_DATA_PREFIX"],
+)
+
+ROLE = os.getenv(
+    "SAGEMAKER_EXECUTION_ROLE",
+    CONFIG["SAGEMAKER_EXECUTION_ROLE"],
+)
+
+MODEL_GROUP = os.getenv(
+    "SAGEMAKER_MODEL_GROUP",
+    CONFIG["SAGEMAKER_MODEL_GROUP"],
+)
+
+PIPELINE_NAME = os.getenv(
+    "SAGEMAKER_PIPELINE_NAME",
+    CONFIG["SAGEMAKER_PIPELINE_NAME"],
+)
+
+INSTANCE_TYPE = os.getenv(
+    "SAGEMAKER_INSTANCE_TYPE",
+    CONFIG["SAGEMAKER_INSTANCE_TYPE"],
+)
+
+XGBOOST_VERSION = os.getenv(
+    "SAGEMAKER_XGBOOST_VERSION",
+    CONFIG["SAGEMAKER_XGBOOST_VERSION"],
+)
+
+MIN_ROC_AUC = float(
+    os.getenv(
+        "SAGEMAKER_MIN_ROC_AUC",
+        CONFIG["SAGEMAKER_MIN_ROC_AUC"],
+    )
+)
+
+MODEL_APPROVAL_STATUS = os.getenv(
+    "SAGEMAKER_MODEL_APPROVAL_STATUS",
+    CONFIG["SAGEMAKER_MODEL_APPROVAL_STATUS"],
+)
+
+OUTPUT_PREFIX = os.getenv(
+    "SAGEMAKER_OUTPUT_PREFIX",
+    CONFIG["SAGEMAKER_OUTPUT_PREFIX"],
+)
+
 EVAL_SCRIPT_LOCAL = BASE_DIR / "evaluate.py"
 
 
@@ -65,7 +122,7 @@ def build_pipeline() -> Pipeline:
     xgb_image = image_uris.retrieve(
         framework="xgboost",
         region=REGION,
-        version="1.7-1",
+        version=XGBOOST_VERSION,
         py_version="py3",
         instance_type=INSTANCE_TYPE,
     )
@@ -76,8 +133,8 @@ def build_pipeline() -> Pipeline:
     train_uri = ParameterString("TrainDataUri", default_value=f"s3://{BUCKET}/{PREFIX}/train.csv")
     val_uri = ParameterString("ValidationDataUri", default_value=f"s3://{BUCKET}/{PREFIX}/validation.csv")
     test_uri = ParameterString("TestDataUri", default_value=f"s3://{BUCKET}/{PREFIX}/test.csv")
-    min_auc = ParameterFloat("MinRocAuc", default_value=0.84)
-    approval_status = ParameterString("ModelApprovalStatus", default_value="Approved")
+    min_auc = ParameterFloat("MinRocAuc", default_value=MIN_ROC_AUC)
+    approval_status = ParameterString("ModelApprovalStatus", default_value=MODEL_APPROVAL_STATUS)
 
     # -----------------------------------------------------------------------
     # 1. Train (ModelTrainer replaces Estimator in v3)
@@ -85,7 +142,7 @@ def build_pipeline() -> Pipeline:
     xgb_trainer = ModelTrainer(
         training_image=xgb_image,
         compute=Compute(instance_type=INSTANCE_TYPE, instance_count=1),
-        output_data_config=OutputDataConfig(s3_output_path=f"s3://{BUCKET}/sagemaker-output/"),
+        output_data_config=OutputDataConfig(s3_output_path=f"s3://{BUCKET}/{OUTPUT_PREFIX}/"),
         hyperparameters={
             "objective": "binary:logistic",
             "num_round": "200",
@@ -131,7 +188,7 @@ def build_pipeline() -> Pipeline:
         path="evaluation.json",
     )
 
-    eval_output_prefix = f"s3://{BUCKET}/sagemaker-output/evaluation"
+    eval_output_prefix = f"s3://{BUCKET}/{OUTPUT_PREFIX}/evaluation"
 
     step_eval = ProcessingStep(
         name="EvaluateXGBoost",

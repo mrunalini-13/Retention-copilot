@@ -1,0 +1,46 @@
+{
+  "AWS_REGION": "eu-north-1",
+  "CHURN_THRESHOLD": 0.4,
+  "LAMBDA_URL": "https://ht3aj24syezugyou5rzu3dav4a0rpzzg.lambda-url.eu-north-1.on.aws/predict",
+  "KNOWLEDGE_BASE_ID": "DYR4BM5HTV",
+  "MODEL_ID": "eu.amazon.nova-pro-v1:0",
+  "MODEL_ARN": "eu.amazon.nova-pro-v1:0",
+  "CUSTOMERS_TABLE": "Customers_data",
+  "CASES_TABLE": "Cases",
+
+  "DYNAMODB_CHECKPOINT_TABLE": "retention-copilot-checkpoints",
+
+  "BEDROCK_GUARDRAIL_ID": "izbzghgl5zsy",
+  "BEDROCK_GUARDRAIL_VERSION": "6",
+
+  "REQUEST_TIMEOUT_SECONDS": 840,
+  "MAX_INPUT_LENGTH": 8000,
+
+  "AGENTCORE_MEMORY_ID": "retention_copilot_memory-Z32yG7EWvw",
+  "AGENTCORE_PREFERENCE_STRATEGY_ID": "customer_preferences-6IGhPrAsde",
+  "AGENTCORE_SUMMARY_STRATEGY_ID": "session_summarizer-ieK5arCUDv",
+  "AGENTCORE_MEMORY_TOP_K": 5,
+
+  "GATEWAY_URL" : "https://retention-copilot-gateway-4okshai7ha.gateway.bedrock-agentcore.eu-north-1.amazonaws.com/mcp",
+  "COGNITO_TOKEN_URL" : "https://my-domain-tvoetbjp.auth.eu-north-1.amazoncognito.com/oauth2/token",
+  "COGNITO_CLIENT_ID" : "7io6qti43fkghe0lfcc0mquo4",
+  "COGNITO_SCOPE": "",
+  "COGNITO_SECRET_NAME": "cognito-idp!7io6qti43fkghe0lfcc0mquo4",
+
+  "LANGSMITH_PROJECT": "telecom-retention-copilot",
+  "LANGSMITH_SECRET_NAME": "langgraph-agentcore/langsmith-api-key",
+  
+  "SAGEMAKER_BUCKET": "churn-retention-dataset",
+  "SAGEMAKER_DATA_PREFIX": "sagemaker-data",
+  "SAGEMAKER_EXECUTION_ROLE": "arn:aws:iam::445380328453:role/service-role/AmazonSageMakerAdminIAMExecutionRole_2",
+  "SAGEMAKER_MODEL_GROUP": "retention-copilot-churn",
+  "SAGEMAKER_PIPELINE_NAME": "retention-copilot-churn-retraining-v3",
+  "SAGEMAKER_INSTANCE_TYPE": "ml.m5.large",
+  "SAGEMAKER_XGBOOST_VERSION": "1.7-1",
+  "SAGEMAKER_MIN_ROC_AUC": 0.84,
+  "SAGEMAKER_MODEL_APPROVAL_STATUS": "Approved",
+  "SAGEMAKER_OUTPUT_PREFIX": "sagemaker-output",
+  "SAGEMAKER_MEMORY_MB": 2048,
+  "SAGEMAKER_MAX_CONCURRENCY": 5,
+  "SAGEMAKER_ENDPOINT_NAME": "retention-copilot-churn-serverless"
+}

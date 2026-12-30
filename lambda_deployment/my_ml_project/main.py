@@ -1,4 +1,6 @@
 
+import json
+import os
 from pathlib import Path
 
 import joblib
@@ -13,7 +15,14 @@ ARTIFACTS_DIR = PROJECT_DIR / "models" / "artifacts"
 MODEL_PATH = ARTIFACTS_DIR / "logistic_regression_model.joblib"
 DATA_PATH = PROJECT_DIR / "data" / "raw" / "Churn.csv"
 
-THRESHOLD = 0.4
+CONFIG_PATH = PROJECT_DIR.parent.parent / "config.json"
+
+with open(CONFIG_PATH, "r") as f:
+    CONFIG = json.load(f)
+
+THRESHOLD = float(
+    os.getenv("CHURN_THRESHOLD", CONFIG["CHURN_THRESHOLD"])
+)
 
 model = joblib.load(MODEL_PATH)
 

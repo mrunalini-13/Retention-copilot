@@ -15,16 +15,67 @@ from mcp.server.fastmcp import FastMCP
 mcp = FastMCP("Customer Retention Copilot Server")
 # mcp = MCPServer("Customer Retention Copilot Server")
 
-dynamodb = boto3.resource('dynamodb', region_name='eu-north-1')
-bedrock_agent_runtime = boto3.client('bedrock-agent-runtime', region_name='eu-north-1')
+# Load shared configuration
+CONFIG_PATH = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__),
+        "..",
+        "config.json"
+    )
+)
 
-CUSTOMERS_TABLE = os.environ.get("CUSTOMERS_TABLE", "Customers_data")
-CASES_TABLE = os.environ.get("CASES_TABLE", "Cases")
+try:
+    with open(CONFIG_PATH, "r") as f:
+        CONFIG = json.load(f)
+except FileNotFoundError:
+    raise RuntimeError(
+        f"Configuration file not found: {CONFIG_PATH}"
+    )
+except json.JSONDecodeError as e:
+    raise RuntimeError(
+        f"Invalid JSON configuration: {e}"
+    )
 
-LAMBDA_URL = "https://ht3aj24syezugyou5rzu3dav4a0rpzzg.lambda-url.eu-north-1.on.aws/predict"
+AWS_REGION = os.getenv(
+    "AWS_REGION",
+    CONFIG["AWS_REGION"]
+)
 
-KNOWLEDGE_BASE_ID = os.environ.get("KNOWLEDGE_BASE_ID", "DYR4BM5HTV")
-MODEL_ARN = os.environ.get("MODEL_ARN", "eu.amazon.nova-pro-v1:0")
+CUSTOMERS_TABLE = os.getenv(
+    "CUSTOMERS_TABLE",
+    CONFIG["CUSTOMERS_TABLE"]
+)
+
+CASES_TABLE = os.getenv(
+    "CASES_TABLE",
+    CONFIG["CASES_TABLE"]
+)
+
+LAMBDA_URL = os.getenv(
+    "LAMBDA_URL",
+    CONFIG["LAMBDA_URL"]
+)
+
+KNOWLEDGE_BASE_ID = os.getenv(
+    "KNOWLEDGE_BASE_ID",
+    CONFIG["KNOWLEDGE_BASE_ID"]
+)
+
+MODEL_ARN = os.getenv(
+    "MODEL_ARN",
+    CONFIG["MODEL_ARN"]
+)
+
+# AWS clients
+dynamodb = boto3.resource(
+    "dynamodb",
+    region_name=AWS_REGION
+)
+
+bedrock_agent_runtime = boto3.client(
+    "bedrock-agent-runtime",
+    region_name=AWS_REGION
+)
 
 CUSTOM_PROMPT = """
 You are a precise telecom customer policy assistant. Answer using ONLY the provided search results.
@@ -166,7 +217,14 @@ def search_policies(query: str) -> str:
         return json.dumps({
             "query": query,
             "policy_answer": answer_text,
-            "citations_count": len(citations)
+            "citations_count": len(citations),
+            "citations": [
+                {
+                    "source": citation.get("location", {}),
+                    "excerpt": citation.get("content", {}).get("text", "")
+                }
+                for citation in citations
+            ]
         }, indent=2)
         
     except (
