@@ -308,8 +308,8 @@ You manage three specialist agents:
 
 Delegation rules:
 
-- For customer details or churn-related requests, use risk_analyst.
-- For retention policy questions, use policy_expert.
+- For customer details or churn-related requests, use only risk_analyst.
+- For retention policy questions, use only policy_expert.
 - For retention recommendations, use the relevant specialists
   and then action_drafter.
 - For ANY request to create, open, log, or submit a case:
@@ -317,7 +317,7 @@ Delegation rules:
   action_drafter before giving your final response.
   Never answer a case-creation request yourself without calling
   action_drafter.
-- Do not invoke unnecessary agents.
+- Do not invoke unnecessary agents. Do not ask specialists to repeat work that is already completed.
 - Use actual specialist results. Never invent information.
 - Do not ask specialists to repeat work already completed.
 - Present only the consolidated final answer.
@@ -715,6 +715,18 @@ async def build_graph():
             ],
             name="policy_expert",
             system_prompt=POLICY_PROMPT,
+            middleware=[
+                ModelCallLimitMiddleware(
+                    run_limit=5,
+                    exit_behavior="end"
+                ),
+
+                ToolCallLimitMiddleware(
+                    tool_name="search_policies",
+                    run_limit=2,
+                    exit_behavior="continue"
+                ),
+            ],
         )
 
         action_agent = create_agent(

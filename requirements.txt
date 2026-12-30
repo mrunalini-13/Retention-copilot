@@ -48,3 +48,6 @@ ragas==0.4.1
 openpyxl
 ruff
 pytest
+
+#ui
+streamlit
