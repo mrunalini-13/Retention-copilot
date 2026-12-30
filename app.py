@@ -1,11 +1,12 @@
 
-import streamlit as st
-import boto3
 import json
-import uuid
 import os
+import uuid
 from datetime import datetime
 
+import boto3
+import streamlit as st
+from botocore.exceptions import BotoCoreError, ClientError
 
 # --------------------------------------------------
 # 1. CONFIGURATION
@@ -281,12 +282,12 @@ def send_message(question):
 
         add_message(session, "assistant", response_text)
 
-    except Exception as e:
+    except (BotoCoreError, ClientError, UnicodeDecodeError) as e:
 
         add_message(
             session,
             "assistant",
-            f"Runtime invocation failed: {str(e)}"
+            f"Runtime invocation failed: {e!s}"
         )
 
 
@@ -354,9 +355,13 @@ def handle_approval(approved):
 
             session["pending_approval"] = None
 
-    except Exception as e:
+    except (BotoCoreError, ClientError, UnicodeDecodeError) as e:
 
-        st.error(f"Approval processing failed: {str(e)}")
+        add_message(
+            session,
+            "assistant",
+            f"Approval processing failed: {e!s}"
+        )
 
 
 # --------------------------------------------------

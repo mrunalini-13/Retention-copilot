@@ -199,5 +199,5 @@ The application opens in your browser. Users can start conversations, retrieve c
 
 **Note:** The Streamlit frontend connects to an already deployed Amazon Bedrock AgentCore Runtime. Running `app.py` starts the frontend only and does not deploy or start the backend. 
 
-**Optional Observability:** **Optional Observability:** LangSmith tracing can be enabled for monitoring and debugging agent execution, tool calls, and workflow behavior. The LangSmith API key is securely managed through AWS Secrets Manager and should not be hardcoded into the application. The application can run without LangSmith tracing enabled. Amazon Bedrock AgentCore Observability can also be used to monitor runtime traces.
+**Optional Observability:** LangSmith tracing can be enabled for monitoring and debugging agent execution, tool calls, and workflow behavior. The LangSmith API key is securely managed through AWS Secrets Manager and should not be hardcoded into the application. The application can run without LangSmith tracing enabled. Amazon Bedrock AgentCore Observability can also be used to monitor runtime traces.
 
