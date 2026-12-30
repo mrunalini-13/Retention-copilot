@@ -17,15 +17,21 @@ st.set_page_config(
     layout="wide"
 )
 
-REGION = os.getenv("AWS_REGION", "eu-north-1")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
+with open(CONFIG_PATH, "r") as f:
+    CONFIG = json.load(f)
+
+REGION = os.getenv("AWS_REGION", CONFIG["AWS_REGION"])
 RUNTIME_ARN = os.getenv(
     "AGENTCORE_RUNTIME_ARN",
-    "arn:aws:bedrock-agentcore:eu-north-1:445380328453:runtime/retention_copilot-R5l3Mk5rBJ"
+    CONFIG["AGENTCORE_RUNTIME_ARN"]
 )
-
-QUALIFIER = os.getenv("AGENTCORE_QUALIFIER", "STAGING")
-
+QUALIFIER = os.getenv(
+    "AGENTCORE_QUALIFIER",
+    CONFIG["AGENTCORE_QUALIFIER"]
+)
 
 @st.cache_resource
 def get_agentcore_client():
@@ -182,7 +188,7 @@ def get_response_text(result, depth=0):
         if isinstance(value, dict):
             return get_response_text(value, depth + 1)
 
-    return "The request was processed, but no text response was returned."
+    return "The request was processed, but no text response was returned. Please try again"
 
 
 # --------------------------------------------------

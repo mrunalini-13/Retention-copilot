@@ -42,5 +42,8 @@
   "SAGEMAKER_OUTPUT_PREFIX": "sagemaker-output",
   "SAGEMAKER_MEMORY_MB": 2048,
   "SAGEMAKER_MAX_CONCURRENCY": 5,
-  "SAGEMAKER_ENDPOINT_NAME": "retention-copilot-churn-serverless"
+  "SAGEMAKER_ENDPOINT_NAME": "retention-copilot-churn-serverless",
+
+  "AGENTCORE_RUNTIME_ARN": "arn:aws:bedrock-agentcore:eu-north-1:445380328453:runtime/retention_copilot-R5l3Mk5rBJ",
+  "AGENTCORE_QUALIFIER": "DEFAULT"
 }
