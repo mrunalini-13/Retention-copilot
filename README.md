@@ -15,8 +15,6 @@ Built with LangGraph, Amazon Bedrock (Nova Pro), Amazon Bedrock AgentCore and MC
 
 ## How it works
 
-## How it works
-
 The application uses a Supervisor-based multi-agent architecture with three specialist agents:
 
 1. **Risk Analyst:** Retrieves customer information and predicts churn risk using the Logistic Regression model deployed through AWS Lambda.
